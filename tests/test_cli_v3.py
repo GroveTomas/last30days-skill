@@ -65,6 +65,12 @@ class CliV3Tests(unittest.TestCase):
         self.assertIn("ranked_candidates", payload)
         self.assertIn("clusters", payload)
 
+    def test_days_is_an_alias_for_lookback_days(self):
+        parser = cli.build_parser()
+        for argv in (["topic", "--days=7"], ["topic", "--days", "7"], ["topic", "--lookback-days=7"]):
+            args, extra = parser.parse_known_args(argv)
+            self.assertEqual((args.lookback_days, extra), (7, []), argv)
+
     def test_parse_search_flag_normalizes_aliases_and_dedupes(self):
         self.assertEqual(
             ["grounding", "reddit", "hackernews"],

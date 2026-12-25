@@ -163,21 +163,29 @@ def search_github(
     core = extract_core_subject(topic)
     _log(f"Searching for '{core}' (raw: '{topic}', since {from_date}, count={count})")
 
-    # Build search query with date filter
-    q = f"{core} created:>{from_date}"
-    params = {
-        "q": q,
-        "sort": "reactions",
-        "order": "desc",
-        "per_page": str(min(count, 100)),
-    }
-    url = f"{SEARCH_URL}?{urllib.parse.urlencode(params)}"
+    # GitHub rejects issue searches that lack is:issue or is:pull-request
+    # (HTTP 422), so query each kind and merge.
+    found: Dict[str, Dict[str, Any]] = {}  # keyed by URL to drop duplicates
+    for qualifier in ("is:issue", "is:pull-request"):
+        params = {
+            "q": f"{core} {qualifier} created:>{from_date}",
+            "sort": "reactions",
+            "order": "desc",
+            "per_page": str(min(count, 100)),
+        }
+        url = f"{SEARCH_URL}?{urllib.parse.urlencode(params)}"
+        data = _fetch_json(url, token=resolved_token, timeout=30)
+        for item in (data or {}).get("items", []):
+            found[item.get("html_url", "")] = item
 
-    data = _fetch_json(url, token=resolved_token, timeout=30)
-    if not data:
+    if not found:
         return []
 
-    raw_items = data.get("items", [])
+    raw_items = sorted(
+        found.values(),
+        key=lambda item: (item.get("reactions") or {}).get("total_count", 0),
+        reverse=True,
+    )
     _log(f"Found {len(raw_items)} issues/PRs")
 
     items = []

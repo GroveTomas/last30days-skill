@@ -3,6 +3,7 @@
 import json
 import sys
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -44,6 +45,44 @@ class TestParseRepoFromUrl(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(github._parse_repo_from_url(""), "")
+
+
+class TestSearchGithubQualifiers(unittest.TestCase):
+    """GitHub rejects /search/issues queries without is:issue or is:pull-request."""
+
+    @staticmethod
+    def _item(number, kind, reactions):
+        return {
+            "html_url": f"https://github.com/o/r/{kind}/{number}",
+            "title": f"agent research {number}",
+            "created_at": "2026-12-10T00:00:00Z",
+            "reactions": {"total_count": reactions},
+        }
+
+    def _search(self, fake_fetch):
+        with patch.object(github, "_fetch_json", side_effect=fake_fetch), \
+             patch.object(github, "_enrich_top_items", side_effect=lambda items, *a: items):
+            return github.search_github("agent research", "2026-12-01", "2026-12-25", token="t")
+
+    def test_searches_issues_and_prs_with_required_qualifier(self):
+        def fake_fetch(url, **kwargs):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["q"][0]
+            if "is:issue" in q:
+                return {"items": [self._item(1, "issues", 3)]}
+            if "is:pull-request" in q:
+                return {"items": [self._item(2, "pull", 9)]}
+            return None  # what the live API does: HTTP 422
+
+        urls = sorted(r["url"] for r in self._search(fake_fetch))
+        self.assertEqual(urls, ["https://github.com/o/r/issues/1", "https://github.com/o/r/pull/2"])
+
+    def test_keeps_results_when_one_query_fails(self):
+        def fake_fetch(url, **kwargs):
+            if "is%3Aissue" in url:
+                return {"items": [self._item(1, "issues", 3)]}
+            return None
+
+        self.assertEqual([r["url"] for r in self._search(fake_fetch)], ["https://github.com/o/r/issues/1"])
 
 
 class TestParseDate(unittest.TestCase):
